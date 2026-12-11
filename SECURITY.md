@@ -2,22 +2,14 @@
 
 ## Scope and supported versions
 
-This is the default security policy for Fluxzero-owned repositories. A
-repository-specific security policy takes precedence.
+Security fixes target the default branch and the latest published Trixie
+release. Older revisions receive no backports. Bullseye remains available
+for compatibility and no longer receives PGDG security updates.
 
-Security maintenance for actively maintained projects targets the current
-default branch and the latest published release, where releases exist. Older
-releases do not receive backports unless the repository explicitly says so.
-
-Archived repositories and retained historical examples are not supported for
-production use. Keeping a repository available is not a commitment to maintain
-historical versions. Reports about shared code that affects a maintained
-Fluxzero product are still welcome.
-
-For upstream projects mirrored or forked by Fluxzero, follow their published
-security policy for upstream vulnerabilities. Use the private channel below
-for Fluxzero-specific changes or when the affected Fluxzero repository is
-unclear.
+Pin the extension by digest and compare it with the GitHub Release's
+`release.json`. Report mismatches privately.
+For vulnerabilities in PostgreSQL or RUM itself, follow the upstream
+project's security policy.
 
 ## Reporting a vulnerability
 
@@ -26,8 +18,8 @@ available. Otherwise report privately through the
 [Fluxzero security reporting channel](https://github.com/fluxzero-io/.github/security/advisories/new).
 Do not disclose an unpatched vulnerability in a public issue or pull request.
 
-Include the repository, affected version or commit, platform, expected impact,
-and a minimal reproduction. Do not include production secrets or customer data.
+Include the affected commit or release, platform, PostgreSQL image, extension
+digest, impact and a minimal reproduction. Omit secrets and customer data.
 Maintainers use the private advisory to coordinate triage, remediation, and
 responsible disclosure. This policy does not promise a response deadline or
 bug bounty.

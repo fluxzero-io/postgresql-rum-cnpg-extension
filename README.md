@@ -1,257 +1,73 @@
-# PostgreSQL RUM CloudNativePG Extension Image
+# RUM for CloudNativePG
 
-This repository builds and publishes a Fluxzero-maintained, extension-only OCI
-image for the PostgreSQL RUM extension.
+CloudNativePG can mount [RUM](https://github.com/postgrespro/rum) alongside
+the upstream PostgreSQL image using [Image Volume Extensions](https://cloudnative-pg.io/docs/1.30/imagevolume_extensions/).
+This read-only OCI image contains `rum.so`, the control and SQL files, and
+license information from the PostgreSQL Global Development Group (PGDG) package.
 
-The image is meant for CloudNativePG PostgreSQL 18 clusters that use
-[Image Volume Extensions](https://cloudnative-pg.io/documentation/current/imagevolume_extensions/).
-It is not a PostgreSQL server image. CloudNativePG should keep using the
-upstream CloudNativePG PostgreSQL operand image, while RUM is delivered as a
-small read-only image volume mounted into the Postgres pod.
+## Choose a compatible image
 
-## What This Publishes
+| Build target | Tested PostgreSQL image | Linux platforms | Extension image tag |
+| --- | --- | --- | --- |
+| [Trixie](versions/pg18-trixie.env) | `18.7-standard-trixie` | amd64, arm64 | `1.3.15-2.pgdg13.1-pg18-trixie` |
+| [Bullseye](versions/pg18-bullseye.env) · legacy | `18.4` and `18.6` | amd64 | `1.3.15-pgdg11.2-pg18-bullseye` |
 
-The production image is built as `FROM scratch` and contains only the files
-PostgreSQL needs to load RUM:
+Check [Releases](https://github.com/fluxzero-io/postgresql-rum-cnpg-extension/releases)
+for availability. For a released build, copy the full `image` value from
+the attached `release.json`. It pins the extension by digest.
 
-```text
-/share/extension/rum.control
-/share/extension/rum--*.sql
-/lib/rum.so
-/licenses/*
-```
+**PostgreSQL 18.6 cannot load the Trixie build above.** Match the exact
+server image, distribution and architecture in the [compatibility matrix](COMPATIBILITY.md).
+Bullseye remains available for existing installations. Its PGDG packages
+no longer receive security updates.
 
-The files are installed from the PGDG Debian package in a build stage based on
-the same CloudNativePG PostgreSQL image used by the target cluster. The package
-version and SHA256 are pinned in `versions/pg18-bullseye.env`. The base image
-is pinned directly in the production Dockerfile so Dependabot can read and update
-it; scripts derive the PostgreSQL version from that pin through `scripts/load-target.sh`.
-The Dockerfile verifies the downloaded `.deb` before installing it.
+## Mount and activate RUM
 
-Current target:
-
-```text
-PostgreSQL major: 18
-PostgreSQL version: 18.6
-Distribution: Debian Bullseye
-Platform: linux/amd64
-Base image: ghcr.io/cloudnative-pg/postgresql:18.6
-PGDG package: postgresql-18-rum=1.3.15-1.pgdg11+2
-PGDG package SHA256: 3e87fd7b451489b265e291e4d202a51102b3ec0609172a10391c863fd501982e
-```
-
-## Repository Layout
-
-```text
-.
-├── .github/
-│   ├── dependabot.yml
-│   └── workflows/
-│       ├── build-and-publish.yml
-│       ├── check-rum-package.yml
-│       ├── dependabot-auto-merge.yml
-│       └── pull-requests.yml
-├── docker/
-│   └── pg18-bullseye/
-│       ├── Dockerfile
-│       └── Dockerfile.smoke
-├── scripts/
-│   ├── check-rum-package.sh
-│   ├── image-tags.sh
-│   ├── image-volume-smoke-test.sh
-│   ├── inspect-image.sh
-│   └── smoke-test.sh
-├── versions/
-│   └── pg18-bullseye.env
-├── AGENTS.md
-├── LICENSE
-└── README.md
-```
-
-The first supported target is `pg18-bullseye`, because that matches the current
-CloudNativePG operand image used by Fluxzero. If the cluster moves to a
-distro-suffixed image such as Bookworm or Trixie, add a new target instead of
-silently changing the meaning of the Bullseye tags.
-
-## Tags
-
-Image tags are derived by `scripts/image-tags.sh`.
-
-For the current version file, CI publishes:
-
-```text
-ghcr.io/fluxzero-io/postgresql-rum-cnpg-extension:1.3.15-pgdg11.2-pg18-bullseye
-ghcr.io/fluxzero-io/postgresql-rum-cnpg-extension:1.3.15-pg18-bullseye
-ghcr.io/fluxzero-io/postgresql-rum-cnpg-extension:pg18-bullseye
-```
-
-The immutable tag starts with the upstream RUM version and includes the PGDG
-package revision, PostgreSQL major, and distro. Docker tags cannot contain `+`,
-so `1.3.15-1.pgdg11+2` becomes `1.3.15-pgdg11.2-pg18-bullseye`.
-
-For production use, prefer pinning the digest as well:
-
-```text
-ghcr.io/fluxzero-io/postgresql-rum-cnpg-extension:1.3.15-pgdg11.2-pg18-bullseye@sha256:<digest>
-```
-
-## Local Build And Test
-
-Requirements:
-
-- Docker with Buildx
-- Access to `ghcr.io/cloudnative-pg/postgresql:18.6`
-- `linux/amd64` build support, usually via Buildx/QEMU on non-amd64 machines
-
-Run the full local smoke test:
-
-```bash
-./scripts/smoke-test.sh versions/pg18-bullseye.env
-```
-
-This command:
-
-1. Builds the extension-only image for `linux/amd64`.
-2. Verifies the image contains the expected RUM control, SQL, library, and OCI
-   labels.
-3. Starts a temporary PostgreSQL container from the same CloudNativePG base
-   image.
-4. Mounts the extension image read-only with Docker image mounts at
-   `/extensions/rum`.
-5. Configures PostgreSQL with:
-
-```text
-extension_control_path = '/extensions/rum/share:$system'
-dynamic_library_path = '/extensions/rum/lib:$libdir'
-```
-
-6. Runs:
-
-```sql
-CREATE EXTENSION rum;
-SELECT extname, extversion FROM pg_extension WHERE extname = 'rum';
-CREATE TABLE rum_smoke (id bigint generated always as identity primary key, summary tsvector);
-CREATE INDEX rum_smoke_summary_rum ON rum_smoke USING rum (summary rum_tsvector_ops);
-```
-
-Docker may print `Image mount is an experimental feature`. That is expected on
-Docker versions where `--mount type=image` is still marked experimental. The
-test uses this path because it is closer to the CloudNativePG production model
-than copying files into a PostgreSQL image.
-
-Useful one-off commands:
-
-```bash
-./scripts/image-tags.sh versions/pg18-bullseye.env full-tags
-./scripts/inspect-image.sh postgresql-rum-cnpg-extension:1.3.15-pgdg11.2-pg18-bullseye
-./scripts/check-rum-package.sh versions/pg18-bullseye.env
-```
-
-`docker/pg18-bullseye/Dockerfile.smoke` remains as a fallback build-time smoke
-pattern for environments that cannot use Docker image mounts. It copies the
-extension files into a temporary PostgreSQL image and runs the same SQL checks.
-
-## Automation
-
-`pull-requests.yml`
-
-Builds the extension image and runs the full smoke test for pull requests and
-manual workflow dispatches.
-
-`build-and-publish.yml`
-
-Runs the same smoke test on `main`, then publishes the image to GHCR with the
-immutable and rolling tags produced by `scripts/image-tags.sh`. The publish
-step also enables provenance and SBOM generation.
-
-`check-rum-package.yml`
-
-Runs daily and checks PGDG package metadata from inside the target
-CloudNativePG base image on `linux/amd64`. If the candidate package version or
-SHA256 changes, it updates `versions/pg18-bullseye.env` and opens a pull
-request.
-
-The package watcher uses a GitHub App token instead of the default
-`GITHUB_TOKEN`, so the generated pull request can trigger the normal pull
-request workflow. The expected Actions secrets for the selected release-App installation are:
-
-```text
-FLUXZERO_BOT_CLIENT_ID
-FLUXZERO_BOT_PRIVATE_KEY
-```
-
-`dependabot-auto-merge.yml`
-
-Uses the separate Fluxzero Dependabot App via Dependabot secrets. The job checks
-both bot actor and PR author, executes no PR code, and requests only Contents/PR
-write for this repository. Verified patch/minor updates use native rebase
-auto-merge behind strict required `Build and smoke test`; majors need a separate
-assessment. The scheduled package watcher retains the existing fluxzero-bot
-Actions credentials (`FLUXZERO_BOT_CLIENT_ID` / `FLUXZERO_BOT_PRIVATE_KEY`)
-and a similarly bounded token. The merge job uses only
-`DEPENDABOT_AUTOMERGE_APP_CLIENT_ID` / `DEPENDABOT_AUTOMERGE_APP_PRIVATE_KEY`
-from the Dependabot secret category. Keep the two credential families separate.
-
-## Archived Bullseye target
-
-PGDG ended Bullseye updates on 31 August 2026 and moved its packages to the
-[official archive](https://www.postgresql.org/message-id/apWm8-epjef2xpkM%40msg.df7cb.de).
-`docker/pg18-bullseye/configure-pgdg.sh` makes both the build and package checker
-use that archive, retaining APT signature verification and the package checksum.
-RUM 1.3.15 remains the final available package for this target. A successful
-archive check proves reproducibility, not continuing security updates.
-
-Keep this target compatible with existing Bullseye PostgreSQL 18 consumers.
-A supported Debian target needs its own directory/version file and coordinated
-downstream qualification; do not relabel a Bookworm/Trixie build as Bullseye.
-Docker major upgrades are excluded; the scripts reject another PostgreSQL major
-and the archive setup rejects another distro. Image publication does not update
-the downstream database configuration.
-
-For a downstream compatibility check, `SMOKE_BASE_IMAGE` can select the existing
-PostgreSQL 18 consumer image while testing the built extension image.
-
-## Consuming The Image
-
-Consumer repositories should reference the published image from their
-CloudNativePG extension configuration. This repository does not run
-`CREATE EXTENSION rum` in production and does not manage Fluxzero Runtime
-settings.
-
-Example values shape:
+Check that the operator, Kubernetes nodes and container runtime support image
+volumes. This `Cluster` example uses the existing **Bullseye amd64** image.
+For Trixie, use the matching PostgreSQL image and replace the entire
+`reference` with the one from the Trixie release.
 
 ```yaml
-flux:
-  db:
-    postgresqlExtensions:
+spec:
+  postgresql:
+    extensions:
       - name: rum
         image:
-          reference: ghcr.io/fluxzero-io/postgresql-rum-cnpg-extension:1.3.15-pgdg11.2-pg18-bullseye
-          pullPolicy: IfNotPresent
-    database:
-      extensions:
-        - name: rum
-          ensure: present
+          reference: ghcr.io/fluxzero-io/postgresql-rum-cnpg-extension:1.3.15-pgdg11.2-pg18-bullseye@sha256:99bca3a0109dce809f4ecc413981adec10020510bff1f093558365796c151a56
 ```
 
-For Fluxzero Runtime search configuration, keep extension creation owned by the
-CloudNativePG `Database` resource:
+Once the image is mounted, enable RUM in each database. If you manage a
+CloudNativePG `Database` resource, add this entry to its `spec`.
 
 ```yaml
-flux:
-  service:
-    search:
-      rum:
-        enabled: true
-        collections: "*"
-        createExtension: false
-        required: true
+spec:
+  extensions:
+    - name: rum
+      version: "1.3"
 ```
 
-## References
+For a database managed through SQL, run `CREATE EXTENSION IF NOT EXISTS rum;`
+with the appropriate privileges. Verify the installation in a fresh session.
 
-- [CloudNativePG Image Volume Extensions](https://cloudnative-pg.io/documentation/current/imagevolume_extensions/)
-- [CloudNativePG extension image repository](https://github.com/cloudnative-pg/postgres-extensions-containers)
-- [CloudNativePG extension catalogs](https://github.com/cloudnative-pg/artifacts/tree/main/image-catalogs-extensions)
-- [RUM upstream source](https://github.com/postgrespro/rum)
-- [PGDG apt repository](https://apt.postgresql.org/)
+```sql
+SELECT extversion FROM pg_extension WHERE extname = 'rum';
+CREATE TEMP TABLE documents (body tsvector);
+INSERT INTO documents VALUES (to_tsvector('simple', 'search with RUM'));
+CREATE INDEX documents_rum ON documents USING rum (body rum_tsvector_ops);
+SELECT count(*) FROM documents WHERE body @@ to_tsquery('simple', 'rum');
+```
+
+Expect extension version `1.3` and one match. Before an upgrade, test both
+images together on a copy of your data. Verify that existing indexes,
+queries and restore procedures work.
+
+## Project guides
+
+- [Compatibility](COMPATIBILITY.md) explains the binary dependencies and qualification scope.
+- [Contributing](CONTRIBUTING.md) covers local builds, tests and package updates.
+- [Releasing](RELEASING.md) describes versioning, digest verification and recovery.
+- [Security](SECURITY.md) explains how to report a vulnerability privately.
+
+The packaging code is licensed under [Apache-2.0](LICENSE). The extension
+image carries the PGDG package's own copyright and license information.

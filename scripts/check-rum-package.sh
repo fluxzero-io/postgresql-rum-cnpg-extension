@@ -1,103 +1,72 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(cd "${script_dir}/.." && pwd)"
-version_file="${1:-${repo_root}/versions/pg18-bullseye.env}"
-
-if [[ "${version_file}" != /* ]]; then
-  version_file="${repo_root}/${version_file}"
-fi
-
-# shellcheck disable=SC1090
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+version_file="${1:-versions/pg18-bullseye.env}"
+[[ "${version_file}" == /* ]] || version_file="${repo_root}/${version_file}"
+# shellcheck source=./scripts/load-target.sh
 source "${repo_root}/scripts/load-target.sh"
 
-: "${BASE_IMAGE:?}"
-: "${RUM_PACKAGE:?}"
-
-platform="${PLATFORM:-linux/amd64}"
-
-metadata="$(
-  docker run --rm --platform "${platform}" --user root \
-    --mount "type=bind,source=${repo_root}/docker/pg18-bullseye/configure-pgdg.sh,target=/tmp/configure-pgdg.sh,readonly" \
-    --env "RUM_PACKAGE=${RUM_PACKAGE}" "${BASE_IMAGE}" sh -eu -c '
-    sh /tmp/configure-pgdg.sh
-    apt-get update >/dev/null
-    candidate="$(apt-cache policy "${RUM_PACKAGE}" | awk "/Candidate:/ {print \$2; exit}")"
-    test -n "${candidate}"
-    test "${candidate}" != "(none)"
-    sha="$(apt-cache show "${RUM_PACKAGE}" | awk -v ver="${candidate}" '"'"'
-      BEGIN {RS=""; FS="\n"}
-      {
-        version = "";
-        sha256 = "";
-        for (i = 1; i <= NF; i++) {
-          if ($i ~ /^Version: /) {
-            version = substr($i, 10);
-          }
-          if ($i ~ /^SHA256: /) {
-            sha256 = substr($i, 9);
-          }
-        }
-        if (version == ver) {
-          print sha256;
-          exit;
-        }
-      }
-    '"'"')"
-    test -n "${sha}"
-    printf "%s\n%s\n" "${candidate}" "${sha}"
-  '
+# Never update one architecture ahead of the others, even when PLATFORM is set.
+candidate_version=
+amd64_sha=
+arm64_sha=
+for arch in "${architectures[@]}"; do
+  metadata="$(docker run --rm -i --platform "linux/${arch}" --user root \
+    --mount "type=bind,source=${docker_dir}/configure-pgdg.sh,target=/tmp/configure-pgdg.sh,readonly" \
+    --env "RUM_PACKAGE=${RUM_PACKAGE}" --env "PINNED=${RUM_PACKAGE_VERSION}" \
+    --env "ARCH=${arch}" "${BASE_IMAGE}" sh -eu -s <<'CHECK'
+test "$(dpkg --print-architecture)" = "$ARCH"
+sh /tmp/configure-pgdg.sh
+apt-get -o APT::Update::Error-Mode=any update >&2
+candidate="$(apt-cache policy "$RUM_PACKAGE" | awk '/Candidate:/ {print $2; exit}')"
+test -n "$candidate" && test "$candidate" != "(none)" || exit 1
+if ! dpkg --compare-versions "$candidate" ge "$PINNED"; then
+  echo "Refusing PGDG downgrade on $ARCH from $PINNED to $candidate" >&2
+  exit 1
+fi
+package="$(apt-cache show "$RUM_PACKAGE=$candidate")"
+test "$(echo "$package" | awk '/^Architecture:/ {print $2}')" = "$ARCH"
+sha="$(echo "$package" | awk '/^SHA256:/ {print $2}')"
+printf '%s %s\n' "$candidate" "$sha"
+CHECK
 )"
+  [[ "${metadata}" =~ ^([0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.pgdg${distro_id}\+[0-9]+)\ ([0-9a-f]{64})$ ]] ||
+    invalid_target "invalid PGDG metadata for ${arch}: ${metadata}"
+  version="${BASH_REMATCH[1]}"
+  checksum="${BASH_REMATCH[2]}"
+  printf '%s linux/%s: %s (%s)\n' "${target}" "${arch}" "${version}" "${checksum}"
+  [[ -z "${candidate_version}" || "${candidate_version}" == "${version}" ]] ||
+    invalid_target "PGDG candidates differ by architecture"
+  candidate_version="${version}"
+  case "${arch}" in
+    amd64) amd64_sha="${checksum}" ;;
+    arm64) arm64_sha="${checksum}" ;;
+  esac
+done
 
-new_package_version="$(printf '%s\n' "${metadata}" | sed -n '1p')"
-new_package_sha256="$(printf '%s\n' "${metadata}" | sed -n '2p')"
-new_upstream_version="${new_package_version%%-*}"
-
-tmp_file="$(mktemp)"
-awk \
-  -v package_version="${new_package_version}" \
-  -v upstream_version="${new_upstream_version}" \
-  -v package_sha256="${new_package_sha256}" '
-    BEGIN {
-      saw_package_version = 0;
-      saw_upstream_version = 0;
-      saw_package_sha256 = 0;
-    }
-    /^RUM_PACKAGE_VERSION=/ {
-      print "RUM_PACKAGE_VERSION=" package_version;
-      saw_package_version = 1;
-      next;
-    }
-    /^RUM_UPSTREAM_VERSION=/ {
-      print "RUM_UPSTREAM_VERSION=" upstream_version;
-      saw_upstream_version = 1;
-      next;
-    }
-    /^RUM_PACKAGE_SHA256=/ {
-      print "RUM_PACKAGE_SHA256=" package_sha256;
-      saw_package_sha256 = 1;
-      next;
-    }
-    { print; }
-    END {
-      if (!saw_package_version) {
-        print "RUM_PACKAGE_VERSION=" package_version;
-      }
-      if (!saw_upstream_version) {
-        print "RUM_UPSTREAM_VERSION=" upstream_version;
-      }
-      if (!saw_package_sha256) {
-        print "RUM_PACKAGE_SHA256=" package_sha256;
-      }
-    }
-  ' "${version_file}" > "${tmp_file}"
-
-if cmp -s "${version_file}" "${tmp_file}"; then
-  rm -f "${tmp_file}"
-  printf 'RUM package metadata is current: %s (%s)\n' "${new_package_version}" "${new_package_sha256}"
+# Stage a complete, validated file on the same filesystem for an atomic rename.
+tmp_dir="$(mktemp -d "$(dirname "${version_file}")/.pgdg.XXXXXXXX")"
+trap 'rm -rf "${tmp_dir}"' EXIT
+updated="${tmp_dir}/${target}.env"
+if [[ "${candidate_version}" != "${RUM_PACKAGE_VERSION}" ]]; then
+  PACKAGING_REVISION=1
+fi
+sed -e "s/^RUM_PACKAGE_VERSION=.*/RUM_PACKAGE_VERSION=${candidate_version}/" \
+    -e "s/^RUM_UPSTREAM_VERSION=.*/RUM_UPSTREAM_VERSION=${candidate_version%%-*}/" \
+    -e "s/^PACKAGING_REVISION=.*/PACKAGING_REVISION=${PACKAGING_REVISION}/" \
+    -e "s/^RUM_PACKAGE_SHA256=.*/RUM_PACKAGE_SHA256=${amd64_sha}/" \
+    -e "s/^RUM_PACKAGE_SHA256_AMD64=.*/RUM_PACKAGE_SHA256_AMD64=${amd64_sha}/" \
+    -e "s/^RUM_PACKAGE_SHA256_ARM64=.*/RUM_PACKAGE_SHA256_ARM64=${arm64_sha}/" \
+    "${version_file}" > "${updated}"
+for arch in "${architectures[@]}"; do
+  PLATFORM="linux/${arch}" "${repo_root}/scripts/image-tags.sh" "${updated}" full-tags >/dev/null
+done
+if cmp -s "${version_file}" "${updated}"; then
+  echo "RUM package metadata is current for ${target}"
+elif [[ "${candidate_version}" == "${RUM_PACKAGE_VERSION}" ]]; then
+  invalid_target "checksum changed for unchanged PGDG version ${candidate_version}. Investigate before updating pins."
 else
-  mv "${tmp_file}" "${version_file}"
-  printf 'Updated %s to RUM package %s (%s)\n' "${version_file}" "${new_package_version}" "${new_package_sha256}"
-  "${script_dir}/image-tags.sh" "${version_file}" full-tags
+  mv "${updated}" "${version_file}"
+  "${repo_root}/scripts/image-tags.sh" "${version_file}" full-tags
 fi
