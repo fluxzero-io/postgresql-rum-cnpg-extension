@@ -15,6 +15,22 @@ if [[ "${operand}" != "${BASE_IMAGE}" ]]; then
     invalid_target "unexpected consumer image ${operand}"
   expected_version="${BASH_REMATCH[1]}"
 fi
+# Docker image mounts can resolve the host variant even with --platform.
+# For an OCI input, load just the selected manifest without converting it.
+if [[ "${image}" == oci:* || "${image}" == oci-archive:* ]]; then
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "${tmp}"' EXIT
+  tag="$("${repo_root}/scripts/image-tags.sh" "${version_file}" immutable-tag)"
+  local_image="localhost/postgresql-rum-cnpg-extension:${tag}-${platform#linux/}"
+  skopeo --override-os linux --override-arch "${platform#linux/}" copy --preserve-digests \
+    --digestfile "${tmp}/digest" "${image}" "oci-archive:${tmp}/selected.tar:${local_image}"
+  docker load --input "${tmp}/selected.tar"
+  image="${local_image}"
+  actual="$(docker image inspect --platform "${platform}" --format '{{.Descriptor.Digest}}' "${image}")"
+  [[ "${actual}" == "$(cat "${tmp}/digest")" ]] || invalid_target "manifest changed during import"
+  "${repo_root}/scripts/inspect-image.sh" "${image}" "${version_file}"
+fi
+
 printf 'Testing %s on %s with %s (Docker host %s)\n' "${image}" "${platform}" "${operand}" "$(docker info --format '{{.Architecture}}')"
 
 docker run --rm -i --platform "${platform}" --user postgres \

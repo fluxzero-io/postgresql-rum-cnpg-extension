@@ -15,6 +15,13 @@ fi
 
 awk '$5 == "/extensions/rum" && $6 ~ /^ro(,|$)/ {found=1} END {exit !found}' /proc/self/mountinfo
 test -s /extensions/rum/lib/rum.so
+# Docker can mount the host variant of a multi-platform tag under emulation.
+# Read ELF e_machine from the mounted file (both supported platforms are little-endian).
+machine="$(od -An -t u2 -j 18 -N 2 /extensions/rum/lib/rum.so | tr -d ' ')"
+case "$EXPECTED_ARCH:$machine" in
+  amd64:62|arm64:183) sha256sum /extensions/rum/lib/rum.so ;;
+  *) echo "Mounted rum.so ELF machine $machine does not match $EXPECTED_ARCH. Select the platform from an OCI layout or archive." >&2; exit 1 ;;
+esac
 grep -Fx "default_version = '$RUM_SQL_VERSION'" /extensions/rum/share/extension/rum.control
 test ! -e "/usr/lib/postgresql/$PG_MAJOR/lib/rum.so"
 test ! -e "/usr/share/postgresql/$PG_MAJOR/extension/rum.control"

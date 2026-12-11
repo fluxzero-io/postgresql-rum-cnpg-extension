@@ -101,6 +101,19 @@ manifest digest to the export, verifies its attestations and combines those
 unchanged manifests into a single index. The command prints the local index
 and per-platform digests. A future CI build can have different digests.
 
+### Reuse an existing index locally
+
+Under emulation, Docker Desktop may mount the host library from a multi-platform
+tag even when the operand uses `--platform`. The test checks the ELF architecture
+of the mounted library. Pass an OCI layout or archive to select one manifest
+with Skopeo, preserve its digest and load it under a local platform-specific
+tag. This also lets a downstream test reuse the same binaries without a build.
+
+```bash
+PLATFORM=linux/amd64 ./scripts/image-volume-smoke-test.sh "oci:$out/trixie" versions/pg18-trixie.env
+PLATFORM=linux/arm64 ./scripts/image-volume-smoke-test.sh "oci-archive:/path/to/trixie.oci.tar" versions/pg18-trixie.env
+```
+
 ## Automation
 
 - **Pull requests** retain the required `Build and smoke test` check. It runs
