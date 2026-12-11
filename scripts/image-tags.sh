@@ -24,18 +24,12 @@ source "${repo_root}/scripts/load-target.sh"
 
 IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-ghcr.io/fluxzero-io/postgresql-rum-cnpg-extension}"
 
-package_revision="${RUM_PACKAGE_VERSION#${RUM_UPSTREAM_VERSION}-}"
-if [[ "${package_revision}" == "${RUM_PACKAGE_VERSION}" ]]; then
-  package_revision="${RUM_PACKAGE_VERSION}"
+# Preserve the historical Bullseye tag format. Trixie keeps the entire revision.
+package_revision="${RUM_PACKAGE_VERSION#"${RUM_UPSTREAM_VERSION}"-}"
+if [[ "${PG_DISTRO}" == bullseye ]]; then
+  package_revision="${package_revision#1.}"
 fi
-
-# PGDG package revisions commonly look like 1.pgdg11+2. The public tag keeps
-# the meaningful PGDG part and replaces Docker-incompatible characters.
-package_revision="${package_revision#1.}"
 safe_revision="${package_revision//+/.}"
-safe_revision="${safe_revision//~/-}"
-safe_revision="${safe_revision//:/-}"
-safe_revision="${safe_revision//[^a-zA-Z0-9_.-]/-}"
 
 IMMUTABLE_TAG="${RUM_UPSTREAM_VERSION}-${safe_revision}-pg${PG_MAJOR}-${PG_DISTRO}"
 UPSTREAM_TAG="${RUM_UPSTREAM_VERSION}-pg${PG_MAJOR}-${PG_DISTRO}"
@@ -52,6 +46,8 @@ print_env() {
   printf 'PG_DISTRO=%s\n' "${PG_DISTRO}"
   printf 'RUM_PACKAGE=%s\n' "${RUM_PACKAGE}"
   printf 'RUM_PACKAGE_VERSION=%s\n' "${RUM_PACKAGE_VERSION}"
+  printf 'RUM_UPSTREAM_VERSION=%s\n' "${RUM_UPSTREAM_VERSION}"
+  printf 'RUM_SQL_VERSION=%s\n' "${RUM_SQL_VERSION}"
   printf 'RUM_PACKAGE_SHA256=%s\n' "${RUM_PACKAGE_SHA256}"
 }
 
