@@ -2,22 +2,16 @@
 
 ## Scope and supported versions
 
-This is the default security policy for Fluxzero-owned repositories. A
-repository-specific security policy takes precedence.
+Report issues in the packaging, build or release process on the default
+branch and in the latest Trixie release. Older revisions do not receive
+backports. The archived Bullseye package is retained for compatibility
+and no longer receives PGDG security updates.
 
-Security maintenance for actively maintained projects targets the current
-default branch and the latest published release, where releases exist. Older
-releases do not receive backports unless the repository explicitly says so.
-
-Archived repositories and retained historical examples are not supported for
-production use. Keeping a repository available is not a commitment to maintain
-historical versions. Reports about shared code that affects a maintained
-Fluxzero product are still welcome.
-
-For upstream projects mirrored or forked by Fluxzero, follow their published
-security policy for upstream vulnerabilities. Use the private channel below
-for Fluxzero-specific changes or when the affected Fluxzero repository is
-unclear.
+Pin the extension by digest and compare it with the GitHub Release's
+`release.json`. Report mismatches privately. Include the extension index
+digest, platform, PostgreSQL operand and package version when available.
+For vulnerabilities in PostgreSQL or RUM itself, follow the upstream
+project's security policy.
 
 ## Reporting a vulnerability
 

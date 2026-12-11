@@ -25,7 +25,8 @@ read-only image volume into the Postgres pod.
 ## Targets and local commands
 
 Keep `pg18-bullseye` on linux/amd64. `pg18-trixie` requires both linux/amd64
-and linux/arm64. See README for the qualification and release procedure.
+and linux/arm64. See CONTRIBUTING.md for qualification and RELEASING.md
+for the manual release procedure.
 
 - Keep the literal CNPG build-stage FROM in each production Dockerfile as the
   single base pin, visible to MrPatch. Trixie requires a distro suffix and
@@ -41,6 +42,7 @@ for file in scripts/*.sh docker/*/*.sh; do bash -n "$file"; done
 ruby -e 'require "yaml"; Dir[".github/**/*.yml"].sort.each { |f| YAML.load_file(f); puts "ok #{f}" }'
 actionlint
 ./scripts/test-targets.sh
+python3 -B -m unittest discover -s tests -v
 ./scripts/smoke-test.sh versions/pg18-bullseye.env
 ./scripts/test-bullseye-consumer.sh
 PLATFORM=linux/amd64 ./scripts/smoke-test.sh versions/pg18-trixie.env
@@ -64,8 +66,8 @@ dynamic_library_path = '/extensions/rum/lib:$libdir'
 
 Require the actual platform and server version, SQL extension version, a
 read-only mount, an executed RUM index scan, and the expected IDs before
-and after writes and a PostgreSQL restart. Keep the 18.4 regression against
-the published Bullseye extension separate from the current build.
+and after writes and a PostgreSQL restart. Keep the 18.4 and 18.6 checks
+against the published Bullseye digest separate from the current build.
 
 Docker may print `Image mount is an experimental feature`; this is acceptable.
 Do not replace the image-volume smoke test with a copy-only test. A copy-only
@@ -108,11 +110,14 @@ production image today.
 
 ## Workflows
 
-Retain the required `Build and smoke test` check across both targets. Run
-`scripts/qualify.sh` for every selected release target. Publish the exact
-tested manifests with their provenance and SBOM in one complete index.
-Check the digest after copying each tag. A local build has no registry
-digest until publication.
+Retain the required `Build and smoke test` check across both targets.
+Never publish on push or merge. Use the manual Release workflow on a
+qualified main commit. Stage Trixie once, then test and promote that exact
+index by digest. Preserve both manifests, SBOMs and provenance. Never
+overwrite a release or candidate tag. Packaging revisions start at 1
+without a suffix. Use -r2 and higher for subsequent packaging changes.
+Record Bullseye only from the pinned historical digest and source commit.
+Never update a Bullseye image tag as part of this procedure.
 
 Keep the daily watcher on the release App with the repository selected in
 the installation and Actions secrets `FLUXZERO_BOT_CLIENT_ID` and
@@ -125,35 +130,12 @@ required workflow. Keep separate Dependabot credentials out of Actions.
 Bullseye's PGDG packages are frozen in the official archive after EOL. Shared
 `docker/pg18-bullseye/configure-pgdg.sh` prepares the source in both the Docker
 build and package check, preserving signatures and SHA256 verification. A green
-check is not evidence of ongoing security updates. Read the archived-target
-section in README before changing this target. A supported distro is a new
+check is not evidence of ongoing security updates. Read COMPATIBILITY.md
+before changing this target. A supported distro is a new
 coordinated target; preserve existing Bullseye consumers until qualified.
 
-## Downstream Context
-
-`flux-host-infra-exoscale` should consume this image rather than building its
-own RUM image. The downstream repo should keep the CloudNativePG extension
-configuration, CNPG `Database` extension declaration, optional pull secrets, and
-Fluxzero Runtime RUM settings.
-
-The downstream repo should not need a local `postgresql-rum/` Dockerfile or a
-workflow that builds this extension image.
-
-Dependabot may or may not recognize CNPG-style values such as
-`postgresql.extensions[].image.reference`. If it does not, use Renovate with a
-regex custom manager for this image reference.
-
-## Open Decisions
-
-These are product/ops decisions, not implementation details to guess:
-
-- Should the GHCR package be public?
-- Should images also be mirrored to `registry.fluxzero.io`?
-- Should production values pin image tags only or full digests?
-- Should upstream `postgrespro/rum` releases create informational issues when
-  PGDG lags?
-- Should this image eventually be proposed upstream to
-  `cloudnative-pg/postgres-extensions-containers`?
+Keep application settings, cluster configuration and upgrade evidence in
+the consuming repositories. Use upstream CloudNativePG examples here.
 
 ## Git And Deployment Boundaries
 
