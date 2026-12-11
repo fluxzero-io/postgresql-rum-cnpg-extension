@@ -34,6 +34,7 @@ fi
 printf 'Testing %s on %s with %s (Docker host %s)\n' "${image}" "${platform}" "${operand}" "$(docker info --format '{{.Architecture}}')"
 
 docker run --rm -i --platform "${platform}" --user postgres \
+  --network none --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=image,source=${image},target=/extensions/rum,readonly" \
   --env "PG_MAJOR=${PG_MAJOR}" --env "EXPECTED_VERSION=${expected_version}" \
   --env "EXPECTED_DISTRO=${PG_DISTRO}" --env "EXPECTED_ARCH=${platform#linux/}" \

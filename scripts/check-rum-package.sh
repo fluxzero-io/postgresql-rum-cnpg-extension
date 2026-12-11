@@ -14,12 +14,17 @@ arm64_sha=
 for arch in "${architectures[@]}"; do
   metadata="$(docker run --rm -i --platform "linux/${arch}" --user root \
     --mount "type=bind,source=${docker_dir}/configure-pgdg.sh,target=/tmp/configure-pgdg.sh,readonly" \
-    --env "RUM_PACKAGE=${RUM_PACKAGE}" --env "ARCH=${arch}" "${BASE_IMAGE}" sh -eu -s <<'CHECK'
+    --env "RUM_PACKAGE=${RUM_PACKAGE}" --env "PINNED=${RUM_PACKAGE_VERSION}" \
+    --env "ARCH=${arch}" "${BASE_IMAGE}" sh -eu -s <<'CHECK'
 test "$(dpkg --print-architecture)" = "$ARCH"
 sh /tmp/configure-pgdg.sh
 apt-get -o APT::Update::Error-Mode=any update >&2
 candidate="$(apt-cache policy "$RUM_PACKAGE" | awk '/Candidate:/ {print $2; exit}')"
 test -n "$candidate" && test "$candidate" != "(none)" || exit 1
+if ! dpkg --compare-versions "$candidate" ge "$PINNED"; then
+  echo "Refusing PGDG downgrade on $ARCH from $PINNED to $candidate" >&2
+  exit 1
+fi
 package="$(apt-cache show "$RUM_PACKAGE=$candidate")"
 test "$(echo "$package" | awk '/^Architecture:/ {print $2}')" = "$ARCH"
 sha="$(echo "$package" | awk '/^SHA256:/ {print $2}')"
@@ -59,6 +64,8 @@ for arch in "${architectures[@]}"; do
 done
 if cmp -s "${version_file}" "${updated}"; then
   echo "RUM package metadata is current for ${target}"
+elif [[ "${candidate_version}" == "${RUM_PACKAGE_VERSION}" ]]; then
+  invalid_target "checksum changed for unchanged PGDG version ${candidate_version}. Investigate before updating pins."
 else
   mv "${updated}" "${version_file}"
   "${repo_root}/scripts/image-tags.sh" "${version_file}" full-tags

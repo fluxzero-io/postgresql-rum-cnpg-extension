@@ -21,7 +21,8 @@ local_image="${LOCAL_IMAGE:-postgresql-rum-cnpg-extension:${local_tag}}"
 
 output=(--load)
 if [[ -n "${OCI_ARCHIVE:-}" ]]; then
-  output=(--output "type=oci,dest=${OCI_ARCHIVE}" --provenance=true --sbom=true
+  output=(--output "type=oci,dest=${OCI_ARCHIVE}" --provenance=true
+    --sbom=generator=docker.io/docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
     --label "org.opencontainers.image.revision=$(git -C "${repo_root}" rev-parse HEAD)"
     --label "org.opencontainers.image.version=${immutable_tag}")
 fi
