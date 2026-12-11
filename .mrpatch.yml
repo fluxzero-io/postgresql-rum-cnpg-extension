@@ -8,3 +8,9 @@ defaults:
     - dependency-name: cloudnative-pg/postgresql
       update-types:
       - version-update:semver-major
+  - package-ecosystem: docker
+    directory: /docker/pg18-trixie
+    ignore:
+    - dependency-name: cloudnative-pg/postgresql
+      update-types:
+      - version-update:semver-major

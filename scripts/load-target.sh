@@ -9,9 +9,10 @@ invalid_target() {
 target="$(basename "${version_file}" .env)"
 docker_dir="${repo_root}/docker/${target}"
 platform="${PLATFORM:-linux/amd64}"
+# shellcheck disable=SC2034 # The watcher and release builder use the complete list.
 case "${target}:${platform}" in
-  pg18-bullseye:linux/amd64) distro_id=11 ;;
-  pg18-trixie:linux/amd64) distro_id=13 ;;
+  pg18-bullseye:linux/amd64) distro_id=11; architectures=(amd64) ;;
+  pg18-trixie:linux/amd64|pg18-trixie:linux/arm64) distro_id=13; architectures=(amd64 arm64) ;;
   *) invalid_target "unsupported target or platform ${platform}" ;;
 esac
 
@@ -29,7 +30,10 @@ case "${PG_DISTRO}" in
     ;;
   trixie)
     suffix='-standard-trixie@sha256:[0-9a-f]{64}'
-    RUM_PACKAGE_SHA256="${RUM_PACKAGE_SHA256_AMD64}"
+    case "${platform}" in
+      linux/amd64) RUM_PACKAGE_SHA256="${RUM_PACKAGE_SHA256_AMD64}" ;;
+      linux/arm64) RUM_PACKAGE_SHA256="${RUM_PACKAGE_SHA256_ARM64}" ;;
+    esac
     ;;
 esac
 [[ "${BASE_IMAGE}" =~ ^ghcr\.io/cloudnative-pg/postgresql:(${PG_MAJOR}\.[0-9]+)${suffix}$ ]] ||
