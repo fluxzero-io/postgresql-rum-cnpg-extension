@@ -2,11 +2,12 @@ name: Pull requests
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: read
 
 concurrency:
   group: pull-requests-${{ github.ref }}
@@ -15,13 +16,18 @@ concurrency:
 jobs:
   smoke:
     name: Build and smoke test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check target, tag and package update contracts
-        run: ./scripts/test-targets.sh
+        run: |
+          ./scripts/test-targets.sh
+          python3 -B -m unittest discover -s tests -v
+          command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
 
       - name: Enable the containerd image store
         uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
@@ -39,8 +45,14 @@ jobs:
       - name: Qualify Bullseye on amd64
         run: ./scripts/qualify.sh versions/pg18-bullseye.env "$RUNNER_TEMP/bullseye"
 
-      - name: Test the published Bullseye extension on PostgreSQL 18.4
-        run: ./scripts/test-bullseye-consumer.sh
+      - name: Verify the historical Bullseye digest on PostgreSQL 18.4 and 18.6
+        run: |
+          source versions/bullseye-release.env
+          python3 -B scripts/release.py verify pg18-bullseye --digest "$LEGACY_INDEX" --arch amd64
 
       - name: Qualify Trixie on amd64 and arm64
-        run: ./scripts/qualify.sh versions/pg18-trixie.env "$RUNNER_TEMP/trixie"
+        run: |
+          layout="$RUNNER_TEMP/trixie"
+          ./scripts/qualify.sh versions/pg18-trixie.env "$layout"
+          digest="$(jq -er '.manifests[0].digest' "$layout/index.json")"
+          python3 -B scripts/release.py preview pg18-trixie --layout "$layout" --digest "$digest"

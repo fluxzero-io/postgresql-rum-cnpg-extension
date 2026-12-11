@@ -21,4 +21,4 @@ for arch in "${architectures[@]}"; do
   docker image inspect --platform "linux/${arch}" --format '{{.Descriptor.Digest}}' "${image}" > "${work}/${arch}.digest"
 done
 
-python3 "${repo_root}/scripts/assemble-index.py" "${work}" "${output}" "${architectures[@]}"
+python3 "${repo_root}/scripts/oci.py" "${work}" "${output}" "${architectures[@]}"

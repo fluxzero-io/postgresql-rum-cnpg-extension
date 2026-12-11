@@ -44,8 +44,12 @@ done
 tmp_dir="$(mktemp -d "$(dirname "${version_file}")/.pgdg.XXXXXXXX")"
 trap 'rm -rf "${tmp_dir}"' EXIT
 updated="${tmp_dir}/${target}.env"
+if [[ "${candidate_version}" != "${RUM_PACKAGE_VERSION}" ]]; then
+  PACKAGING_REVISION=1
+fi
 sed -e "s/^RUM_PACKAGE_VERSION=.*/RUM_PACKAGE_VERSION=${candidate_version}/" \
     -e "s/^RUM_UPSTREAM_VERSION=.*/RUM_UPSTREAM_VERSION=${candidate_version%%-*}/" \
+    -e "s/^PACKAGING_REVISION=.*/PACKAGING_REVISION=${PACKAGING_REVISION}/" \
     -e "s/^RUM_PACKAGE_SHA256=.*/RUM_PACKAGE_SHA256=${amd64_sha}/" \
     -e "s/^RUM_PACKAGE_SHA256_AMD64=.*/RUM_PACKAGE_SHA256_AMD64=${amd64_sha}/" \
     -e "s/^RUM_PACKAGE_SHA256_ARM64=.*/RUM_PACKAGE_SHA256_ARM64=${arm64_sha}/" \

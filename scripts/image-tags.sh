@@ -32,6 +32,9 @@ fi
 safe_revision="${package_revision//+/.}"
 
 IMMUTABLE_TAG="${RUM_UPSTREAM_VERSION}-${safe_revision}-pg${PG_MAJOR}-${PG_DISTRO}"
+if [[ "${PACKAGING_REVISION}" != 1 ]]; then
+  IMMUTABLE_TAG+="-r${PACKAGING_REVISION}"
+fi
 UPSTREAM_TAG="${RUM_UPSTREAM_VERSION}-pg${PG_MAJOR}-${PG_DISTRO}"
 ROLLING_TAG="pg${PG_MAJOR}-${PG_DISTRO}"
 
@@ -60,6 +63,11 @@ print_full_tags() {
 case "${mode}" in
   env)
     print_env
+    ;;
+  candidate-tag)
+    [[ "${PG_DISTRO}" == trixie ]] || invalid_target "candidates are Trixie only"
+    revision="$(git -C "${repo_root}" rev-parse --verify HEAD)"
+    printf 'candidate-%s-%s\n' "${ROLLING_TAG}" "${revision}"
     ;;
   immutable-tag)
     printf '%s\n' "${IMMUTABLE_TAG}"

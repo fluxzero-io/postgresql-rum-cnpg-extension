@@ -1,118 +1,137 @@
-name: Build and publish
+name: Release
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - docker/pg18-bullseye/**
-      - versions/pg18-bullseye.env
-      - docker/pg18-trixie/**
-      - versions/pg18-trixie.env
   workflow_dispatch:
     inputs:
-      target:
-        description: Target to qualify and publish from main
-        required: true
+      operation:
+        description: Stage Trixie, promote its verified digest, or record the historic Bullseye image
         type: choice
-        options: [pg18-trixie, pg18-bullseye]
+        required: true
+        options: [candidate, promote, record-bullseye]
+      digest:
+        description: Full sha256 index digest (required except for candidate)
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-and-publish-${{ github.ref }}
+  group: release-rum
   cancel-in-progress: false
 
 jobs:
-  select:
-    name: Select changed targets
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+  candidate:
+    if: >-
+      github.repository == 'fluxzero-io/postgresql-rum-cnpg-extension' &&
+      github.ref == 'refs/heads/main' && inputs.operation == 'candidate'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      packages: write
     outputs:
-      targets: ${{ steps.select.outputs.targets }}
+      digest: ${{ steps.stage.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
-      - id: select
-        env:
-          BEFORE: ${{ github.event.before }}
-          REQUESTED: ${{ inputs.target }}
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            targets="$(./scripts/publication-targets.sh "$REQUESTED")"
-          else
-            targets="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" | ./scripts/publication-targets.sh)"
-          fi
-          echo "targets=$(jq -Rsc 'split("\n") | map(select(length > 0))' <<< "$targets")" >> "$GITHUB_OUTPUT"
-
-  publish:
-    needs: select
-    if: needs.select.outputs.targets != '[]'
-    name: Qualify and publish ${{ matrix.target }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        target: ${{ fromJSON(needs.select.outputs.targets) }}
-    env:
-      TARGET: ${{ matrix.target }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Enable the containerd image store
-        uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+      - uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
         with:
           daemon-config: '{"features":{"containerd-snapshotter":true}}'
 
-      - name: Set up QEMU for arm64
-        if: matrix.target == 'pg18-trixie'
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Qualify every platform before publishing any tag
-        run: |
-          ./scripts/test-targets.sh
-          ./scripts/qualify.sh "versions/$TARGET.env" "$RUNNER_TEMP/qualified"
-          ./scripts/image-tags.sh "versions/$TARGET.env" full-tags > "$RUNNER_TEMP/tags"
-
-      - name: Install Skopeo if needed
-        run: |
-          if ! command -v skopeo; then
-            sudo apt-get update
-            sudo apt-get install -y skopeo
-          fi
-
-      - name: Log in to GHCR
+      - name: Stage or reuse the qualified index for this commit
+        id: stage
         env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-
-      - name: Publish the tested index and verify every registry digest
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ inputs.digest }}
         run: |
-          set -euo pipefail
-          layout="$RUNNER_TEMP/qualified"
-          expected="$(jq -er '.manifests[0].digest' "$layout/index.json")"
-          index="$layout/blobs/sha256/${expected#sha256:}"
-          jq -e --arg target "$TARGET" '
-            [.manifests[].platform | select(.os == "linux") | .architecture] | sort ==
-            (if $target == "pg18-trixie" then ["amd64","arm64"] else ["amd64"] end)
-          ' "$index"
-          while IFS= read -r tag; do
-            [[ "$tag" == "ghcr.io/${GITHUB_REPOSITORY,,}:"*"$TARGET" ]]
-            skopeo copy --all --preserve-digests "oci:$layout" "docker://$tag"
-            actual="$(skopeo inspect --raw "docker://$tag" | sha256sum | cut -d' ' -f1)"
-            [[ "sha256:$actual" == "$expected" ]]
-            echo "\`$tag@$expected\`" >> "$GITHUB_STEP_SUMMARY"
-          done < "$RUNNER_TEMP/tags"
-          jq -r '.manifests[] | select(.platform.os == "linux") | " * linux/\(.platform.architecture) `\(.digest)`"' \
-            "$index" >> "$GITHUB_STEP_SUMMARY"
+          command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
+          printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          python3 -B scripts/release.py candidate pg18-trixie --digest "$DIGEST"
+
+  verify:
+    needs: candidate
+    if: >-
+      !cancelled() && github.repository == 'fluxzero-io/postgresql-rum-cnpg-extension' &&
+      github.ref == 'refs/heads/main' &&
+      (needs.candidate.result == 'success' ||
+       (needs.candidate.result == 'skipped' && inputs.operation != 'candidate'))
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.operation == 'record-bullseye' && '["amd64"]' || '["amd64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+        with:
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+
+      - name: Pull by digest and test the mounted extension natively
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ inputs.operation == 'record-bullseye' && 'pg18-bullseye' || 'pg18-trixie' }}
+          DIGEST: ${{ needs.candidate.outputs.digest || inputs.digest }}
+        run: |
+          test "$(dpkg --print-architecture)" = "$ARCH"
+          command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
+          python3 -B scripts/release.py verify "$TARGET" --digest "$DIGEST" --arch "$ARCH"
+
+  promote:
+    needs: verify
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      github.repository == 'fluxzero-io/postgresql-rum-cnpg-extension' &&
+      github.ref == 'refs/heads/main' && inputs.operation == 'promote'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Promote the verified index without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
+          printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          python3 -B scripts/release.py publish pg18-trixie --digest "$DIGEST"
+
+  record:
+    needs: verify
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      github.repository == 'fluxzero-io/postgresql-rum-cnpg-extension' &&
+      github.ref == 'refs/heads/main' && inputs.operation == 'record-bullseye'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record the original commit and digest without writing to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
+          python3 -B scripts/release.py publish pg18-bullseye --digest "$DIGEST"

@@ -16,6 +16,7 @@ concurrency:
 jobs:
   check:
     name: Check PGDG package metadata (${{ matrix.target }})
+    if: github.repository == 'fluxzero-io/postgresql-rum-cnpg-extension' && github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +25,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up QEMU for arm64
         if: matrix.target == 'pg18-trixie'

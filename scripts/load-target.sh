@@ -16,8 +16,11 @@ case "${target}:${platform}" in
   *) invalid_target "unsupported target or platform ${platform}" ;;
 esac
 
+unset PACKAGING_REVISION
 # shellcheck disable=SC1090
 source "${version_file}"
+PACKAGING_REVISION="${PACKAGING_REVISION:-1}"
+[[ "${PACKAGING_REVISION}" =~ ^[1-9][0-9]{0,5}$ ]] || invalid_target "invalid packaging revision"
 [[ "${target}" == "pg${PG_MAJOR}-${PG_DISTRO}" && "${RUM_PACKAGE}" == "postgresql-${PG_MAJOR}-rum" ]] ||
   invalid_target "inconsistent major, distribution or package"
 
