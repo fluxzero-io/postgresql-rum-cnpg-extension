@@ -13,15 +13,23 @@ fi
 source "${repo_root}/scripts/load-target.sh"
 
 immutable_tag="$("${script_dir}/image-tags.sh" "${version_file}" immutable-tag)"
-local_image="${LOCAL_IMAGE:-postgresql-rum-cnpg-extension:${immutable_tag}}"
+local_tag="${immutable_tag}"
 if [[ "${PG_DISTRO}" == trixie ]]; then
-  local_image="${LOCAL_IMAGE:-postgresql-rum-cnpg-extension:${immutable_tag}-${platform#linux/}}"
+  local_tag="${immutable_tag}-${platform#linux/}"
+fi
+local_image="${LOCAL_IMAGE:-postgresql-rum-cnpg-extension:${local_tag}}"
+
+output=(--load)
+if [[ -n "${OCI_ARCHIVE:-}" ]]; then
+  output=(--output "type=oci,dest=${OCI_ARCHIVE}" --provenance=true --sbom=true
+    --label "org.opencontainers.image.revision=$(git -C "${repo_root}" rev-parse HEAD)"
+    --label "org.opencontainers.image.version=${immutable_tag}")
 fi
 
 printf 'Building extension image %s for %s\n' "${local_image}" "${platform}"
 docker buildx build \
   --platform "${platform}" \
-  --load \
+  "${output[@]}" \
   --build-arg "PG_MAJOR=${PG_MAJOR}" \
   --build-arg "PG_VERSION=${PG_VERSION}" \
   --build-arg "PG_DISTRO=${PG_DISTRO}" \
@@ -33,6 +41,9 @@ docker buildx build \
   -t "${local_image}" \
   -f "${docker_dir}/Dockerfile" \
   "${docker_dir}"
+if [[ -n "${OCI_ARCHIVE:-}" ]]; then
+  docker load --input "${OCI_ARCHIVE}"
+fi
 
 "${script_dir}/inspect-image.sh" "${local_image}" "${version_file}"
 

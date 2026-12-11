@@ -65,4 +65,10 @@ for arch in amd64 arm64; do
   if [[ "$arch" == arm64 ]]; then expected=2; fi
   PLATFORM="linux/$arch" scripts/image-tags.sh "$trixie" env | grep -Fx "RUM_PACKAGE_SHA256=$(printf '%064d' "$expected")"
 done
+[[ "$(scripts/publication-targets.sh pg18-trixie)" == pg18-trixie ]]
+reject scripts/publication-targets.sh latest
+[[ "$(scripts/publication-targets.sh <<< "docker/pg18-trixie/Dockerfile")" == pg18-trixie ]]
+[[ "$(scripts/publication-targets.sh <<< "$bull")" == pg18-bullseye ]]
+[[ "$(scripts/publication-targets.sh <<< "scripts/load-target.sh")" == "" ]]
+[[ "$(printf '%s\n' "$bull" "$trixie" "$bull" | scripts/publication-targets.sh)" == $'pg18-bullseye\npg18-trixie' ]]
 echo 'Target checks passed'

@@ -2,68 +2,117 @@ name: Build and publish
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+    paths:
+      - docker/pg18-bullseye/**
+      - versions/pg18-bullseye.env
+      - docker/pg18-trixie/**
+      - versions/pg18-trixie.env
   workflow_dispatch:
+    inputs:
+      target:
+        description: Target to qualify and publish from main
+        required: true
+        type: choice
+        options: [pg18-trixie, pg18-bullseye]
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: build-and-publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Smoke test and publish image
+  select:
+    name: Select changed targets
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
-      - name: Set up QEMU
+      - id: select
+        env:
+          BEFORE: ${{ github.event.before }}
+          REQUESTED: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            targets="$(./scripts/publication-targets.sh "$REQUESTED")"
+          else
+            targets="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" | ./scripts/publication-targets.sh)"
+          fi
+          echo "targets=$(jq -Rsc 'split("\n") | map(select(length > 0))' <<< "$targets")" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: select
+    if: needs.select.outputs.targets != '[]'
+    name: Qualify and publish ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.select.outputs.targets) }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Enable the containerd image store
+        uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+        with:
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+
+      - name: Set up QEMU for arm64
+        if: matrix.target == 'pg18-trixie'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build extension image and run smoke test
-        run: ./scripts/smoke-test.sh versions/pg18-bullseye.env
-
-      - name: Compute image tags
-        id: tags
-        shell: bash
+      - name: Qualify every platform before publishing any tag
         run: |
-          set -euo pipefail
-          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
-          IMAGE_REPOSITORY="${repository}" ./scripts/image-tags.sh versions/pg18-bullseye.env github-output
+          ./scripts/test-targets.sh
+          ./scripts/qualify.sh "versions/$TARGET.env" "$RUNNER_TEMP/qualified"
+          ./scripts/image-tags.sh "versions/$TARGET.env" full-tags > "$RUNNER_TEMP/tags"
+
+      - name: Install Skopeo if needed
+        run: |
+          if ! command -v skopeo; then
+            sudo apt-get update
+            sudo apt-get install -y skopeo
+          fi
 
       - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
 
-      - name: Publish extension image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: docker/pg18-bullseye
-          file: docker/pg18-bullseye/Dockerfile
-          platforms: linux/amd64
-          push: true
-          provenance: true
-          sbom: true
-          tags: ${{ steps.tags.outputs.tags }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ steps.tags.outputs.immutable_tag }}
-          build-args: |
-            PG_MAJOR=${{ steps.tags.outputs.pg_major }}
-            PG_VERSION=${{ steps.tags.outputs.pg_version }}
-            PG_DISTRO=${{ steps.tags.outputs.pg_distro }}
-            RUM_PACKAGE=${{ steps.tags.outputs.rum_package }}
-            RUM_PACKAGE_VERSION=${{ steps.tags.outputs.rum_package_version }}
-            RUM_PACKAGE_SHA256=${{ steps.tags.outputs.rum_package_sha256 }}
+      - name: Publish the tested index and verify every registry digest
+        run: |
+          set -euo pipefail
+          layout="$RUNNER_TEMP/qualified"
+          expected="$(jq -er '.manifests[0].digest' "$layout/index.json")"
+          index="$layout/blobs/sha256/${expected#sha256:}"
+          jq -e --arg target "$TARGET" '
+            [.manifests[].platform | select(.os == "linux") | .architecture] | sort ==
+            (if $target == "pg18-trixie" then ["amd64","arm64"] else ["amd64"] end)
+          ' "$index"
+          while IFS= read -r tag; do
+            [[ "$tag" == "ghcr.io/${GITHUB_REPOSITORY,,}:"*"$TARGET" ]]
+            skopeo copy --all --preserve-digests "oci:$layout" "docker://$tag"
+            actual="$(skopeo inspect --raw "docker://$tag" | sha256sum | cut -d' ' -f1)"
+            [[ "sha256:$actual" == "$expected" ]]
+            echo "\`$tag@$expected\`" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/tags"
+          jq -r '.manifests[] | select(.platform.os == "linux") | " * linux/\(.platform.architecture) `\(.digest)`"' \
+            "$index" >> "$GITHUB_STEP_SUMMARY"
