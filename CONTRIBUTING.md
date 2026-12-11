@@ -7,9 +7,9 @@ pin and keep PGDG package versions and checksums in `versions/<target>.env`.
 
 ## Run the checks
 
-Use Bash, Python 3, Docker with Buildx, the containerd image store and
-read-only image mounts, Skopeo and jq. Run the scripts from the repository
-root. Install emulation for any non-native platform. On Apple Silicon,
+Use Git, Bash, Python 3, Skopeo, jq, actionlint and ShellCheck. Docker needs
+Buildx, the containerd image store and read-only image mounts. Run the
+scripts from the repository root. Enable emulation as needed. On Apple Silicon,
 Docker Desktop runs arm64 natively and emulates amd64.
 
 ```bash
@@ -58,8 +58,8 @@ PLATFORM=linux/arm64 ./scripts/image-volume-smoke-test.sh "oci:$out/trixie" vers
 **Build and smoke test** is the required check for pull requests. It also
 runs on `main` and on manual dispatch. It runs the contract and release
 tests, qualifies both targets and checks the published Bullseye digest.
-The x64 CI runner emulates arm64. Release verification uses native runners
-for both architectures. CI never publishes an image.
+The x64 CI runner emulates arm64. Only the manual Release workflow can
+publish images. It verifies each platform on a native runner.
 
 **Check RUM package** checks signed PGDG metadata daily for each target.
 The jobs use separate PR branches. The Trixie job requires the same package
@@ -72,7 +72,10 @@ the corresponding version file.
 ./scripts/check-rum-package.sh versions/pg18-bullseye.env
 ```
 
-Qualify the full target after any change. Investigate checksum changes for
-an unchanged package before accepting them. MrPatch tracks the two build
-bases separately and excludes major version updates. See the
-[release procedure](RELEASING.md) before changing a packaging revision.
+The watcher stops on a downgrade or a checksum change at the same package
+version. Investigate either case before changing pins. Qualify the full
+target after an update. MrPatch tracks both build bases and excludes major
+version updates. See [Releasing](RELEASING.md) for packaging revisions.
+
+When updating CI tooling, keep the binfmt and BuildKit image digests in
+sync across workflows. The SBOM scanner is pinned in `scripts/smoke-test.sh`.

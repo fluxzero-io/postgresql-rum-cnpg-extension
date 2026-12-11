@@ -1,15 +1,16 @@
 # Releasing RUM images
 
 The [Release workflow](.github/workflows/build-and-publish.yml) is manual.
-A merge runs qualification only. Each operation runs from the current
-`main` in the upstream repository. Dispatching a candidate **publishes a
-public candidate image**. Promoting it is a separate decision.
+Merging to `main` only runs tests. Start each release operation from the
+current `main` commit in the upstream repository. **Staging makes a
+candidate public on GHCR.** Promotion requires a separate dispatch.
 
 ## Naming and identity
 
-Use `./scripts/image-tags.sh versions/pg18-trixie.env full-tags`. The first
-tag also names the Git tag and GitHub Release. For example, PGDG package
-`1.3.15-2.pgdg13+1` produces the following names.
+Run `./scripts/image-tags.sh versions/pg18-trixie.env full-tags` to print
+the release tag and its two aliases. The release tag also identifies the
+Git commit and GitHub Release. The examples below use PGDG package
+`1.3.15-2.pgdg13+1`.
 
 | Tag | Contract |
 | --- | --- |
@@ -25,14 +26,14 @@ changed artifact with the same package, for example to correct included
 files. The package watcher resets it when the PGDG version changes.
 Documentation or CI changes alone need no release. There is no `latest` tag.
 
-[GitHub Immutable Releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
-protects published assets and their Git tags. Titles and notes remain
-editable, so use the attached record to verify an image.
-GHCR tags have a separate control. The workflow serializes releases, reads
-each tag before copying, refuses to replace a candidate or revision with
-a different digest, and checks the result. A registry writer outside this
-workflow could still change a tag. Restrict package write access and pin
-the index digest in consumers. Verify the digest against `release.json`.
+When [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+are enabled, GitHub locks the Git tag and attached files at publication.
+Titles and notes remain editable.
+
+GHCR tags are separate. The workflow runs one release at a time, checks
+each tag before and after copying, and refuses to replace a candidate or
+revision with a different digest. Other registry writers can still change
+tags. Restrict write access and pin the digest from `release.json`.
 
 ## Before dispatch
 
@@ -107,13 +108,16 @@ SHA-256. It verifies the Git tag and GHCR revision, publishes the draft,
 checks immutability and then updates the two Trixie aliases. Each copy
 preserves the full index. Promotion has no build step.
 
-Afterwards, check the release and the public GHCR reference.
+Verify the signed release asset and compare the public tag with the
+approved digest. Run this in the same Bash session as the promotion.
 
 ```bash
+set -euo pipefail
 tag="$(./scripts/image-tags.sh versions/pg18-trixie.env immutable-tag)"
-gh release view "$tag" --json isImmutable,url
+gh release view "$tag" --json isImmutable,url | jq -e 'select(.isImmutable) | .url'
 dir="$(mktemp -d)"
 gh release download "$tag" --pattern release.json --dir "$dir"
+gh release verify-asset "$tag" "$dir/release.json"
 jq -e --arg digest "$digest" '.index == $digest' "$dir/release.json"
 image="$(jq -er .image "$dir/release.json")"
 skopeo inspect --raw "docker://${image%@*}" > "$dir/index.json"

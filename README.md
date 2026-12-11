@@ -1,34 +1,32 @@
 # RUM for CloudNativePG
 
-Mount the [RUM index extension](https://github.com/postgrespro/rum) in an
-upstream PostgreSQL container with [CloudNativePG Image Volume Extensions](https://cloudnative-pg.io/docs/1.30/imagevolume_extensions/).
-This repository packages the PGDG binaries in a small read-only OCI image.
-It contains `rum.so`, the control and SQL files, and license information.
-Keep your existing PostgreSQL server image.
+CloudNativePG can mount [RUM](https://github.com/postgrespro/rum) alongside
+the upstream PostgreSQL image using [Image Volume Extensions](https://cloudnative-pg.io/docs/1.30/imagevolume_extensions/).
+This read-only OCI image contains `rum.so`, the control and SQL files, and
+license information from the PostgreSQL Global Development Group (PGDG) package.
 
 ## Choose a compatible image
 
-| Build target | Tested PostgreSQL operand | Linux platforms | RUM package tag |
+| Build target | Tested PostgreSQL image | Linux platforms | Extension image tag |
 | --- | --- | --- | --- |
 | [Trixie](versions/pg18-trixie.env) | `18.7-standard-trixie` | amd64, arm64 | `1.3.15-2.pgdg13.1-pg18-trixie` |
 | [Bullseye](versions/pg18-bullseye.env) · legacy | `18.4` and `18.6` | amd64 | `1.3.15-pgdg11.2-pg18-bullseye` |
 
-These are build targets. Check [Releases](https://github.com/fluxzero-io/postgresql-rum-cnpg-extension/releases)
-for published versions and copy the full `image` reference from the release's
-`release.json`. It includes the extension index digest. A candidate tag or a
-local build is insufficient evidence of publication.
+Check [Releases](https://github.com/fluxzero-io/postgresql-rum-cnpg-extension/releases)
+for availability. For a released build, copy the full `image` value from
+the attached `release.json`. It pins the extension by digest.
 
 **PostgreSQL 18.6 cannot load the Trixie build above.** Match the exact
-operand, distribution and architecture in the [compatibility matrix](COMPATIBILITY.md).
+server image, distribution and architecture in the [compatibility matrix](COMPATIBILITY.md).
 Bullseye remains available for existing installations. Its PGDG packages
 no longer receive security updates.
 
 ## Mount and activate RUM
 
 Check that the operator, Kubernetes nodes and container runtime support image
-volumes. Add the following fragment to your CloudNativePG `Cluster`. This
-concrete example uses the existing **Bullseye amd64** image. For Trixie,
-replace the whole `reference` with the one from the matching release.
+volumes. This `Cluster` example uses the existing **Bullseye amd64** image.
+For Trixie, use the matching PostgreSQL image and replace the entire
+`reference` with the one from the Trixie release.
 
 ```yaml
 spec:
@@ -60,9 +58,9 @@ CREATE INDEX documents_rum ON documents USING rum (body rum_tsvector_ops);
 SELECT count(*) FROM documents WHERE body @@ to_tsquery('simple', 'rum');
 ```
 
-Expect extension version `1.3` and one match. A release never modifies your
-cluster. Before an upgrade, test a copy of your data with the exact image
-pair and verify that existing indexes, queries and restore procedures work.
+Expect extension version `1.3` and one match. Before an upgrade, test both
+images together on a copy of your data. Verify that existing indexes,
+queries and restore procedures work.
 
 ## Project guides
 

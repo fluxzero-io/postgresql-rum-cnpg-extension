@@ -2,10 +2,9 @@
 
 ## Tested combinations
 
-Each row describes a mounted extension and an upstream CloudNativePG operand.
-Use [release records](https://github.com/fluxzero-io/postgresql-rum-cnpg-extension/releases)
-for exact published image references. The platform-specific checksum pins
-are in the target files.
+The operand is the PostgreSQL server image that loads the mounted RUM
+library. See [Releases](https://github.com/fluxzero-io/postgresql-rum-cnpg-extension/releases)
+for published image digests.
 
 | Extension | PostgreSQL operand | Platform | Result |
 | --- | --- | --- | --- |
@@ -17,20 +16,20 @@ The [Bullseye build](docker/pg18-bullseye/Dockerfile) still uses 18.6. Its
 rebuild and the two checks against the historical GHCR digest are separate.
 PGDG [archived Bullseye](https://www.postgresql.org/message-id/apWm8-epjef2xpkM%40msg.df7cb.de)
 after 31 August 2026. A successful check of the signed archive confirms
-availability of the frozen package. Security updates have ended.
+availability of the frozen package. PGDG security updates for Bullseye have ended.
 
 ## Why the operating system matters
 
-The final image starts `FROM scratch`. At runtime PostgreSQL loads native
+The extension image contains no operating system. PostgreSQL loads native
 code from `/extensions/rum/lib/rum.so`. The processor architecture, server
 symbols and shared libraries in the operand must match that code. Debian
 also determines which PGDG package is installed. Qualify new combinations
 before use, even within a PostgreSQL major version.
 
 For example, loading the Trixie package above in PostgreSQL 18.6 fails with
-`undefined symbol: DatumGetHeapTupleHeader`. Compare the PostgreSQL headers
-for [18.6](https://github.com/postgres/postgres/blob/REL_18_6/src/include/fmgr.h#L295)
-and [18.7](https://github.com/postgres/postgres/blob/REL_18_7/src/include/fmgr.h#L299).
+`undefined symbol: DatumGetHeapTupleHeader`. PostgreSQL defined it as a
+[macro in 18.6](https://github.com/postgres/postgres/blob/REL_18_6/src/include/fmgr.h#L295)
+and exports it as a [function in 18.7](https://github.com/postgres/postgres/blob/REL_18_7/src/include/fmgr.h#L299).
 The package requires `postgresql-18 (>> 18.7)`. The full Debian version
 `18.7-1.pgdg13+5` satisfies the dependency. The Trixie build checks the
 installed package and server binary before and after installing RUM with
@@ -49,8 +48,8 @@ installed package and server binary before and after installing RUM with
 
 ## What qualification proves
 
-The test starts the upstream server with RUM mounted read-only and no
-preinstalled copy. It verifies the operating system, server and Debian
+The test starts the upstream server without network access, with RUM
+mounted read-only and no preinstalled copy. It verifies the OS, server and Debian
 versions, package labels, CPU architecture and mounted ELF library. It sets
 the same search paths as the image volume integration.
 
